@@ -1,6 +1,6 @@
 # Kazumi 旧接口适配
 
-`csp_Kazumi` 使用旧版 `Spider.client()` 和 Java Spider 方法，同一份 JAR 可供旧版及增加新 SDK 的 FongMi TV 使用。没有改动已有 Girigiri、Sorani 源。
+`csp_Kazumi` 使用旧版 `Spider.client()` 和 Java Spider 方法，同一份 JAR 可供旧版及增加新 SDK 的 FongMi TV 使用。Girigiri、Sorani 使用各自的独立源。
 
 这里固定保存上游 `Predidit/KazumiRules@fce5e15a2e6b57500912d41b3f1c65bb3eb7d392` 的 16 个有效规则，保留 MIT 许可。上游另外 70 个规则已标记 deprecated，不默认启用。`manifest.json` 记录来源和复用关系；Giri/Sorani 使用现有源，aafun 与 moonci 同站，保留较新的 moonci。三星实测还确认 xfdmneo 的旧 HTML 入口跳转到官方门户，旧版域名也转向 Next，因此不默认启用该旧入口；保留其原始快照和独立的 xfdmnext API 规则。`sites.json` 最终提供 12 个新增独立源。
 
@@ -69,3 +69,11 @@ MXdm 的 Exo 双集真实硬解、首帧与画面、双向拖动、切集、音�
 返回仍为旧接口 `parse=0`、`url`、`header` 和 `format=video/mp4`，复用已有本地媒体代理，旧 App 无需新接口。媒体请求不携带章节 API 的认证标头。此站专用实现不改变其他规则的 WebView 行为。
 
 主机已通过真实前两集的直连/自动回退模式和强制 CF API 模式：四次播放器输出均为 MP4，实际媒体 Range 206、1024 字节与 `ftyp` 格式签名符合预期。新增 19 项本地检查覆盖票据不缓存、过期、剧集/线路不匹配、无候选、HLS 类型冲突、带凭据 URL、取消和凭据域名绑定；原 30 项协议、31 项路由及 12 项媒体检查保持通过。新流程的 Android 解码结果仍需设备回归，不能以这些主机检查代替。
+
+## X20 / Android 10 修正（2026-11-28）
+
+URL 模板编码改用 Android 7+ 支持的字符串编码名重载，修复搜索及 API 章节中的 `NoSuchMethodError`。baimao 更新到当前官方重定向域名，以 `main0/movurl` 语义节点提取剧集；网页明确没有资源的条目仍报无可播放章节。
+
+当 MacCMS 的 `player_*.url` 指向另一个网页播放器时，保留该明确入口供 App 解析。moonci 的部分线路嵌套稀饭 Next；可在 `ext.playerRule` 放入本目录的 xfdmnext 规则，依据嵌入页面的影片、剧集和 source code 调用同一个公开播放 API。仅接受已配置的 Next 官方 API，不把章节凭据传给媒体域名。AGE 明确要求原站 App 的页面直接说明限制。
+
+本轮在实体 X20 / Android 10 的独立 sourceprobe 包通过实际 JAR、搜索、详情及 Exo 播放验证。验证码、403、账号权限和上游无资源需要分别处理，不能视为编码修复后一律可播放。完整逐源证据保存在 TV 仓库 `docs/testing/reports/2026-11-28-wex-x20/`。

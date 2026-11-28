@@ -214,7 +214,13 @@ final class KazumiRule {
     }
 
     static String scalar(Object value) { return value == null || value == JSONObject.NULL ? "" : value.toString().trim(); }
-    static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20"); }
+    static String encode(String value) {
+        try {
+            return URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new AssertionError(e);
+        }
+    }
 
     static String template(String input, Map<String, Object> variables, boolean encode) {
         Matcher matcher = VARIABLE.matcher(input); StringBuffer result = new StringBuffer();

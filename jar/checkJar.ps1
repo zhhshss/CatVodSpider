@@ -164,7 +164,7 @@ try {
     Write-Host "OK $([IO.Path]::GetFileName($Jar)) $size bytes $actualMd5"
 } finally {
     if (Test-Path -LiteralPath $work) {
-        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($work)) -ne [IO.Path]::GetTempPath().TrimEnd('\')) { throw "Unexpected temporary directory: $work" }
+        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($work)) -ne [IO.Path]::GetTempPath().TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) { throw "Unexpected temporary directory: $work" }
         Remove-Item -LiteralPath $work -Recurse -Force
     }
 }

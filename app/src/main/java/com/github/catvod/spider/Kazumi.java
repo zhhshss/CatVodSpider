@@ -57,6 +57,7 @@ public class Kazumi extends Spider {
 
     public Kazumi() { new java.security.SecureRandom().nextBytes(mediaSecret); }
     private volatile KazumiRule rule;
+    private volatile KazumiRule playerRule;
     private volatile OkHttpClient http;
     private volatile String proxy = "";
     private volatile String proxyMode = "fallback";
@@ -89,6 +90,8 @@ public class Kazumi extends Spider {
             rule = new KazumiRule(new JSONObject(execute(request, scope).body));
         } else if (options.has("baseURL")) rule = new KazumiRule(options);
         else throw new IllegalArgumentException("Kazumi ext.rule must contain a rule object or pinned HTTPS JSON URL");
+        playerRule = options.optJSONObject("playerRule") == null ? null : new KazumiRule(options.getJSONObject("playerRule"));
+        if (playerRule != null && !xfdmNext(playerRule)) throw new IllegalArgumentException("Kazumi playerRule only supports the configured xfdmnext API");
     }
 
     @Override
@@ -161,27 +164,34 @@ public class Kazumi extends Spider {
         ready(); JSONObject value = decode(id); String pageUrl = KazumiRule.url(value.getString("url"), rule.base);
         long scope = scope();
         if (media(pageUrl)) return player(pageUrl, value.optString("referer", rule.referer), false);
-        if (xfdmNext()) return xfdmPlayer(flag, pageUrl, scope);
+        if (xfdmNext()) return xfdmPlayer(rule, flag, pageUrl, scope);
         Fetch page = fetch(new KazumiRule.RequestSpec("GET", pageUrl, new JSONObject(), "none", null), scope);
         String direct = staticMedia(page.body, page.url);
         if (!direct.isEmpty()) return player(direct, page.url, false);
-        // The old App already owns a WebView sniffer; do not navigate a raw proxy HTML URL.
-        return player(page.url, rule.referer, true);
+        String embedded = embeddedPage(page.body, page.url);
+        if (!embedded.isEmpty() && playerRule != null && HttpUrl.get(embedded).host().equals("next.xifanacg.com"))
+            return xfdmPlayer(playerRule, "", embedded, scope);
+        if (page.body.contains("暂不提供PC端播放") && page.body.contains("下载APP"))
+            throw new IllegalStateException(rule.name + " 当前剧集仅在原站 App 提供播放");
+        // The host owns WebView sniffing; use the embedded public player when supplied.
+        return player(embedded.isEmpty() ? page.url : embedded, page.url, true);
     }
 
-    private boolean xfdmNext() {
-        HttpUrl base = HttpUrl.get(rule.base);
-        return base.isHttps() && base.port() == 443 && base.host().equals("next.xifanacg.com") && rule.api(false);
+    private boolean xfdmNext() { return xfdmNext(rule); }
+
+    private static boolean xfdmNext(KazumiRule value) {
+        HttpUrl base = HttpUrl.get(value.base);
+        return base.isHttps() && base.port() == 443 && base.host().equals("next.xifanacg.com") && value.api(false);
     }
 
     /** The site's browser calls this public API for a short-lived MP4 ticket. */
-    private String xfdmPlayer(String flag, String pageUrl, long scope) throws Exception {
+    private String xfdmPlayer(KazumiRule resolver, String flag, String pageUrl, long scope) throws Exception {
         HttpUrl page = HttpUrl.get(pageUrl);
         Matcher path = Pattern.compile("^/anime/([1-9][0-9]*)/play/([1-9][0-9]*)/?$").matcher(page.encodedPath());
         if (!page.isHttps() || page.port() != 443 || !page.host().equals("next.xifanacg.com") || !path.matches())
             throw new IllegalArgumentException("xfdmnext 播放页地址无效");
         long animeId = positiveId(path.group(1)), episodeId = positiveId(path.group(2));
-        KazumiRule.RequestSpec chapterRequest = rule.request(false, Long.toString(animeId));
+        KazumiRule.RequestSpec chapterRequest = resolver.request(false, Long.toString(animeId));
         HttpUrl api = HttpUrl.get(chapterRequest.url);
         if (!api.isHttps() || api.port() != 443 || !api.host().equals("api.xifanacg.com")
                 || !api.encodedPath().equals("/rest/v1/rpc/get_anime_detail"))
@@ -199,7 +209,10 @@ public class Kazumi extends Spider {
         JSONArray sources = detail.getJSONArray("sources");
         for (int i = 0; i < sources.length(); i++) {
             JSONObject source = sources.getJSONObject(i);
-            if (!label(source.optString("name")).equals(flag)) continue;
+            if (flag.isEmpty()) {
+                String code = page.queryParameter("source");
+                if (code == null || !code.equals(source.optString("code"))) continue;
+            } else if (!label(source.optString("name")).equals(flag)) continue;
             JSONArray episodes = source.getJSONArray("episodes");
             for (int e = 0; e < episodes.length(); e++) {
                 if (positiveId(episodes.getJSONObject(e).get("id")) != episodeId) continue;
@@ -249,6 +262,23 @@ public class Kazumi extends Spider {
         JSONObject result = new JSONObject().put("parse", sniff ? 1 : 0).put("jx", 0).put("url", playback).put("header", headers);
         if (!playback.equals(target) && HttpUrl.get(target).encodedPath().endsWith(".m3u8")) result.put("format", "application/x-mpegURL");
         return result.toString();
+    }
+
+    private String embeddedPage(String html, String base) throws Exception {
+        Matcher player = PLAYER.matcher(html);
+        while (player.find()) {
+            Object parsed;
+            try { parsed = new JSONTokener(html.substring(player.end()).trim()).nextValue(); }
+            catch (Exception malformed) { continue; }
+            if (!(parsed instanceof JSONObject)) continue;
+            JSONObject data = (JSONObject) parsed;
+            String target = data.optString("url");
+            if (data.optInt("encrypt") == 1) target = URLDecoder.decode(target, "UTF-8");
+            else if (data.optInt("encrypt") == 2) target = URLDecoder.decode(new String(Base64.decode(target, Base64.DEFAULT), StandardCharsets.UTF_8), "UTF-8");
+            HttpUrl url = HttpUrl.parse(target);
+            if (url != null && url.username().isEmpty() && url.password().isEmpty() && !url.toString().equals(base)) return url.toString();
+        }
+        return "";
     }
 
     private String staticMedia(String html, String base) throws Exception {
@@ -603,7 +633,7 @@ public class Kazumi extends Spider {
         List<Call> pending;
         synchronized (calls) { destroyed = true; generation++; cache.clear(); mediaRoutes.clear(); pending = new ArrayList<>(calls); calls.clear(); }
         for (Call call : pending) call.cancel();
-        cookies.clear(); rule = null;
+        cookies.clear(); rule = null; playerRule = null;
     }
 
     private static JSONObject page(JSONArray items) throws Exception { return new JSONObject().put("list", items).put("page", 1).put("pagecount", 1).put("limit", Math.max(1, items.length())); }

@@ -31,7 +31,8 @@ import okhttp3.Response;
 /** Sorani's public video API, accessed through the configured mirror using the legacy Spider API. */
 public class Sorani extends Spider {
 
-    private static final String DEFAULT_HOST = "https://sorani.ciallo0d000721.cc.cd";
+    private static final String DEFAULT_HOST = "https://www.sorani.net";
+    private static final String OFFICIAL_API = "https://api.sorani.cc/sorani-cms";
     private static final String PREFIX = "/__upstream__/";
     private static final int PAGE_SIZE = 24;
     private static final Set<String> UPSTREAMS = Set.of("api.sorani.cc", "img.sorani.net", "www.sorani-vids.xyz");
@@ -40,7 +41,9 @@ public class Sorani extends Spider {
     private final Set<Call> calls = ConcurrentHashMap.newKeySet();
     private volatile boolean destroyed;
     private String host = DEFAULT_HOST;
-    private String apiBase = DEFAULT_HOST + PREFIX + "api.sorani.cc/sorani-cms";
+    private String apiBase = OFFICIAL_API;
+    private boolean mirrored;
+    private String accessToken = "";
 
     @Override
     public void init(Context context, String extend) throws Exception {
@@ -49,7 +52,10 @@ public class Sorani extends Spider {
         String value = extend.trim();
         JSONObject options = value.startsWith("{") ? new JSONObject(value) : new JSONObject().put("host", value);
         host = base(options.optString("host", DEFAULT_HOST));
-        apiBase = base(options.optString("apiBase", host + PREFIX + "api.sorani.cc/sorani-cms"));
+        mirrored = !Set.of("www.sorani.net", "sorani.net").contains(HttpUrl.get(host).host());
+        apiBase = base(options.optString("apiBase", mirrored ? host + PREFIX + "api.sorani.cc/sorani-cms" : OFFICIAL_API));
+        accessToken = options.optString("accessToken", "").trim();
+        if (accessToken.indexOf('\r') >= 0 || accessToken.indexOf('\n') >= 0) throw new IllegalArgumentException("Sorani 登录令牌无效");
     }
 
     @Override
@@ -183,6 +189,7 @@ public class Sorani extends Spider {
         JSONObject data = object("/api/video/episode/" + positive(episodeId) + "/play", Map.of("lineCode", line));
         if (!data.optBoolean("canPlay", false)) {
             String message = text(data, "message");
+            if (message.contains("登录") && accessToken.isEmpty()) message = "请先在 Sorani 官网登录，并在源 ext.accessToken 配置当前账号的访问令牌";
             throw new IOException(message.isEmpty() ? "当前账号没有此集的播放权限" : message);
         }
         String url = mirror(data.getString("playUrl"), true);
@@ -206,8 +213,10 @@ public class Sorani extends Spider {
         if (parsed == null) throw new IOException("无效的 Sorani API 地址");
         HttpUrl.Builder url = parsed.newBuilder();
         for (Map.Entry<String, String> entry : params.entrySet()) url.addQueryParameter(entry.getKey(), entry.getValue());
-        Request request = new Request.Builder().url(url.build()).header("User-Agent", USER_AGENT)
-                .header("Referer", host + "/").header("Origin", origin(host)).header("Accept", "application/json").build();
+        Request.Builder builder = new Request.Builder().url(url.build()).header("User-Agent", USER_AGENT)
+                .header("Referer", host + "/").header("Origin", origin(host)).header("Accept", "application/json");
+        if (!accessToken.isEmpty()) builder.header("Authorization", "Bearer " + accessToken);
+        Request request = builder.build();
         Call call = client().newCall(request);
         call.timeout().timeout(20, TimeUnit.SECONDS);
         calls.add(call);
@@ -306,13 +315,14 @@ public class Sorani extends Spider {
         HttpUrl url = HttpUrl.parse(value.startsWith("//") ? "https:" + value : value);
         if (url == null) {
             if (value.startsWith("/sorani-cms/uploads/")) {
-                url = HttpUrl.parse(host + PREFIX + "api.sorani.cc" + value);
+                url = HttpUrl.parse((mirrored ? host + PREFIX : "https://") + "api.sorani.cc" + value);
             } else {
                 HttpUrl base = HttpUrl.parse(host + "/");
                 url = base == null ? null : base.resolve(value);
             }
         }
-        if (url == null) throw new IOException("Sorani 返回了无效资源地址");
+        if (url == null || !url.username().isEmpty() || !url.password().isEmpty()) throw new IOException("Sorani 返回了无效资源地址");
+        if (!mirrored) return url.toString();
         String suffix = url.encodedPath() + (url.encodedQuery() == null ? "" : "?" + url.encodedQuery());
         String hostname = url.host();
         if (hostname.equals("www.sorani.net") || hostname.equals("sorani.net") || hostname.equals(HttpUrl.get(DEFAULT_HOST).host())) return host + suffix;

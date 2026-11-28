@@ -1,392 +1,67 @@
 package com.github.catvod.spider;
 
 import android.content.Context;
-import android.util.Base64;
 
 import com.github.catvod.crawler.Spider;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.json.JSONTokener;
-
-import okhttp3.Call;
-import okhttp3.Request;
-import okhttp3.Response;
 import org.jsoup.Jsoup;
-import org.jsoup.nodes.Document;
-import org.jsoup.nodes.Element;
-import org.jsoup.select.Elements;
 
-import java.io.InterruptedIOException;
-import java.net.URI;
-import java.net.URLDecoder;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** girigiri 愛動漫：HTML 分類與播放、公開搜尋建議 API。 */
+import okhttp3.HttpUrl;
+
+/** Public API used by the current Girigiri website. */
 public class Girigiri extends Spider {
-
-    private static final String DEFAULT_HOST = "https://gl.ciallo0d000721.cc.cd";
+    private static final String DEFAULT_HOST = "https://ani.girigirilove.com";
+    private static final String DEFAULT_API = "https://m3u8.girigirilove.com/api.php";
     private static final String UA = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-    private static final int PAGE_SIZE = 48;
-    private static final long CATALOG_TTL = 60_000_000_000L;
-    private static final int CATALOG_LIMIT = 12;
-    private static final Pattern DEFAULT_PAGE = Pattern.compile("^(/show/\\d+)--------1---/$");
-    private static final Pattern DETAIL = Pattern.compile("^/GV(\\d+)/?$");
-    private static final Pattern PLAY = Pattern.compile("^/playGV\\d+-\\d+-\\d+/?$");
-    private static final Pattern CATEGORY = Pattern.compile("^/show/(\\d+)-");
-    private static final Pattern PAGES = Pattern.compile("共\\s*(\\d+)\\s*条数据\\s*[,，]\\s*当前\\s*(\\d+)\\s*/\\s*(\\d+)\\s*页");
-    private volatile String host = DEFAULT_HOST;
-    private volatile SearchResult cachedSearch;
-    private final Set<Call> calls = new HashSet<>();
-    private final Map<String, CatalogPage> catalog = new LinkedHashMap<>(16, 0.75f, true);
-    private final Map<String, String> observedFilters = new HashMap<>();
-    private long generation;
-    private boolean destroyed;
-
-    private static final class CatalogPage {
-        final Document document;
-        final long expires;
-        CatalogPage(Document document) {
-            this.document = document.clone();
-            this.expires = System.nanoTime() + CATALOG_TTL;
-        }
-    }
-
-    private static final class RequestScope {
-        final long generation;
-        final String host;
-        RequestScope(long generation, String host) {
-            this.generation = generation;
-            this.host = host;
-        }
-    }
-
-    private static final class SearchResult {
-        final String key;
-        final String json;
-        final long expires;
-        SearchResult(String key, String json) {
-            this.key = key;
-            this.json = json;
-            this.expires = System.nanoTime() + 60_000_000_000L;
-        }
-    }
+    private static final int PAGE_SIZE = 24;
+    private static final Pattern LEGACY_PLAY = Pattern.compile("^/playGV(\\d+)-(\\d+)-(\\d+)/?$");
+    private String host = DEFAULT_HOST;
+    private String apiBase = DEFAULT_API;
+    private volatile boolean destroyed;
 
     @Override
     public void init(Context context, String extend) throws Exception {
         JSONObject options = new JSONObject(extend == null || extend.trim().isEmpty() ? "{}" : extend);
-        URI uri = new URI(options.optString("host", DEFAULT_HOST).trim());
-        if (!("https".equals(uri.getScheme()) || "http".equals(uri.getScheme())) || uri.getHost() == null
-                || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
-                || !(uri.getPath().isEmpty() || "/".equals(uri.getPath()))) throw new IllegalArgumentException("Girigiri host 必須是 HTTP(S) 站點網址");
-        List<Call> pending;
-        synchronized (calls) {
-            generation++;
-            host = uri.toString().replaceAll("/+$", "");
-            destroyed = false;
-            cachedSearch = null;
-            catalog.clear();
-            observedFilters.clear();
-            pending = new ArrayList<>(calls);
-            calls.clear();
-        }
-        for (Call call : pending) call.cancel();
-    }
-
-    private JSONObject headers() throws Exception {
-        return new JSONObject().put("User-Agent", UA).put("Referer", host + "/");
-    }
-
-    private RequestScope scope() throws InterruptedIOException {
-        synchronized (calls) {
-            RequestScope scope = new RequestScope(generation, host);
-            checkScope(scope);
-            return scope;
-        }
-    }
-
-    private void checkScope(RequestScope scope) throws InterruptedIOException {
-        synchronized (calls) {
-            if (destroyed || scope.generation != generation || Thread.currentThread().isInterrupted())
-                throw new InterruptedIOException("Girigiri 已停止");
-        }
-    }
-
-    private String get(String path, RequestScope scope) throws Exception {
-        Request request = new Request.Builder().url(scope.host + path)
-                .header("User-Agent", UA).header("Referer", scope.host + "/").tag(siteKey).build();
-        // Use the legacy host client: its proxy, DNS and optional ECH stay effective.
-        Call call = client().newCall(request);
-        synchronized (calls) {
-            checkScope(scope);
-            calls.add(call);
-        }
-        try (Response response = call.execute()) {
-            if (!response.isSuccessful()) throw new IllegalStateException("Girigiri HTTP " + response.code());
-            if (response.body() == null) throw new IllegalStateException("Girigiri 回應缺少正文");
-            String body = response.body().string();
-            checkScope(scope);
-            return body;
-        } finally {
-            synchronized (calls) {
-                calls.remove(call);
-            }
-        }
-    }
-
-    @Override
-    public void destroy() {
-        List<Call> pending;
-        synchronized (calls) {
-            destroyed = true;
-            generation++;
-            cachedSearch = null;
-            catalog.clear();
-            observedFilters.clear();
-            pending = new ArrayList<>(calls);
-            calls.clear();
-        }
-        for (Call call : pending) call.cancel();
-    }
-
-    private Document document(String path) throws Exception {
-        return document(path, scope());
-    }
-
-    private Document document(String path, RequestScope scope) throws Exception {
-        // Only the exact unfiltered page-one spelling shares its category's base cache key.
-        String key = path.equals("/") || path.startsWith("/show/")
-                ? DEFAULT_PAGE.matcher(path).replaceFirst("$1-----------/") : null;
-        synchronized (calls) {
-            checkScope(scope);
-            CatalogPage cached = key == null ? null : catalog.get(key);
-            if (cached != null && cached.expires > System.nanoTime()) return cached.document.clone();
-            if (cached != null) catalog.remove(key);
-        }
-        Document doc = Jsoup.parse(get(path, scope), scope.host + path);
-        if (!doc.select(".ds-verify-img, .verify-submit, input[name=verify]").isEmpty())
-            throw new IllegalStateException("Girigiri 要求驗證碼，請先在網站完成驗證");
-        if (!doc.select("form[action*=login] input[type=password]").isEmpty())
-            throw new IllegalStateException("Girigiri 要求登入");
-        if (key != null) {
-            if (path.equals("/")) {
-                if (cards(doc).length() == 0) throw new IllegalStateException("Girigiri 首頁列表解析失敗");
-            } else {
-                String[] parts = path.substring("/show/".length()).split("/", 2)[0].split("-", -1);
-                int page = parts.length > 8 && !parts[8].isEmpty() ? pageNumber(parts[8]) : 1;
-                filters(doc);
-                categoryResult(doc, page);
-            }
-        }
-        synchronized (calls) {
-            checkScope(scope);
-            if (key != null) {
-                catalog.put(key, new CatalogPage(doc));
-                while (catalog.size() > CATALOG_LIMIT) catalog.remove(catalog.keySet().iterator().next());
-            }
-        }
-        return doc;
+        host = base(options.optString("host", DEFAULT_HOST));
+        apiBase = base(options.optString("apiBase", DEFAULT_API));
+        destroyed = false;
     }
 
     @Override
     public String homeContent(boolean filter) throws Exception {
-        RequestScope scope = scope();
-        Document first = document("/show/2-----------/", scope);
-        JSONArray classes = new JSONArray();
-        Map<String, String> names = new LinkedHashMap<>();
-        for (Element row : first.select(".nav-swiper")) {
-            if (!row.select(".filter-text").text().equals("频道")) continue;
-            for (Element link : row.select("a[href]")) {
-                Matcher matcher = CATEGORY.matcher(link.attr("href"));
-                if (matcher.find()) names.put(matcher.group(1), link.text());
-            }
+        JSONObject result = listing("2", 1, new JSONObject());
+        JSONArray classes = new JSONArray().put(new JSONObject().put("type_id", "2").put("type_name", "番剧"))
+                .put(new JSONObject().put("type_id", "all").put("type_name", "全部"));
+        result.put("class", classes);
+        if (filter) {
+            JSONArray choices = filters();
+            result.put("filters", new JSONObject().put("2", choices).put("all", choices));
         }
-        if (names.isEmpty()) throw new IllegalStateException("Girigiri 分類結構已改變");
-        for (Map.Entry<String, String> entry : names.entrySet())
-            classes.put(new JSONObject().put("type_id", entry.getKey()).put("type_name", entry.getValue()));
-        JSONObject result = new JSONObject().put("class", classes);
-        if (filter) result.put("filters", homeFilters(names, first, scope));
-        checkScope(scope);
         return result.toString();
-    }
-
-    private JSONObject homeFilters(Map<String, String> names, Document first, RequestScope scope) throws Exception {
-        JSONObject result = new JSONObject();
-        for (String tid : names.keySet()) {
-            checkScope(scope);
-            JSONArray options;
-            if (tid.equals("2")) {
-                options = filters(first);
-            } else {
-                String observed;
-                synchronized (calls) {
-                    checkScope(scope);
-                    observed = observedFilters.get(tid);
-                }
-                options = observed == null ? seedFilters(tid) : new JSONArray(observed);
-                if (options == null) {
-                    options = filters(document("/show/" + tid + "-----------/", scope));
-                    rememberFilters(tid, options, scope);
-                }
-            }
-            result.put(tid, options);
-        }
-        return result;
-    }
-
-    private void rememberFilters(String tid, JSONArray options, RequestScope scope) throws Exception {
-        synchronized (calls) {
-            checkScope(scope);
-            observedFilters.put(tid, options.toString());
-        }
-    }
-
-    private JSONArray filters(Document doc) throws Exception {
-        JSONArray result = new JSONArray();
-        for (Element row : doc.select(".nav-swiper")) {
-            Elements items = row.select("li[data-type][data-val]");
-            if (items.isEmpty()) continue;
-            String key = items.first().attr("data-type");
-            if (!Arrays.asList("class", "area", "year", "lang", "version", "state").contains(key)) continue;
-            JSONArray values = new JSONArray();
-            for (Element item : items) values.put(new JSONObject().put("n", item.text()).put("v", item.attr("data-val")));
-            result.put(new JSONObject().put("key", key).put("name", row.select(".filter-text").text()).put("value", values));
-        }
-        if (result.length() == 0) throw new IllegalStateException("Girigiri 篩選結構已改變");
-        return withSort(result);
-    }
-
-    private JSONArray withSort(JSONArray result) throws Exception {
-        JSONArray sort = new JSONArray();
-        for (String[] item : new String[][]{{"最新", "time"}, {"最熱", "hits"}, {"評分", "score"}})
-            sort.put(new JSONObject().put("n", item[0]).put("v", item[1]));
-        return result.put(new JSONObject().put("key", "by").put("name", "排序").put("value", sort));
-    }
-
-    // Verified site definitions from 2026-10-06; opened category pages replace these in memory.
-    private JSONArray seedFilters(String tid) throws Exception {
-        String genres, languages = null, lastYear;
-        int newestYear;
-        switch (tid) {
-            case "3":
-                genres = "搞笑|爱情|恐怖|动作|科幻|剧情|战争|奇幻|冒险|悬疑|校园|后宫|热血|运动";
-                languages = "国语|英语";
-                newestYear = 2025;
-                lastYear = "2000至90年代";
-                break;
-            case "21":
-                genres = "喜剧|爱情|恐怖|动作|科幻|剧情|战争|奇幻|冒险|悬疑|校园|后宫|热血|运动|百合|耽美|机甲|日常|魔法少女|异世界|爱抖露|音乐";
-                languages = "日语|中文|英语";
-                newestYear = 2025;
-                lastYear = "2000至90年代";
-                break;
-            case "20":
-                genres = "喜剧|爱情|恐怖|动作|科幻|剧情|战争|奇幻|冒险|悬疑|校园|后宫|热血|运动|职场|百合|乙女|机甲|日常|魔法少女|异世界|爱抖露|音乐|萌|纪录片";
-                languages = "日语|英语|泰语";
-                newestYear = 2026;
-                lastYear = "2000-90年代";
-                break;
-            case "24":
-                genres = "喜剧|爱情|恐怖|动作|科幻|剧情|战争|奇幻|冒险|悬疑|校园|后宫|热血|运动|百合|乙女|机甲|日常|魔法少女|异世界|爱抖露|音乐";
-                newestYear = 2023;
-                lastYear = "2000";
-                break;
-            case "26":
-                genres = "演唱会|周边活动|其他";
-                newestYear = 2023;
-                lastYear = "2000";
-                break;
-            default:
-                return null;
-        }
-        JSONArray result = new JSONArray().put(seedFilter("class", "类型", genres))
-                .put(seedFilter("area", "季度", "一月|四月|七月|十月"));
-        StringBuilder years = new StringBuilder();
-        for (int year = newestYear; year >= 2001; year--) years.append(year).append('|');
-        result.put(seedFilter("year", "年份", years.append(lastYear).toString()));
-        if (languages != null) result.put(seedFilter("lang", "语言", languages));
-        return withSort(result);
-    }
-
-    private JSONObject seedFilter(String key, String name, String choices) throws Exception {
-        JSONArray values = new JSONArray().put(new JSONObject().put("n", "全部").put("v", ""));
-        for (String value : choices.split("\\|"))
-            values.put(new JSONObject().put("n", value).put("v", value));
-        return new JSONObject().put("key", key).put("name", name).put("value", values);
     }
 
     @Override
     public String homeVideoContent() throws Exception {
-        JSONArray items = cards(document("/"));
-        if (items.length() == 0) throw new IllegalStateException("Girigiri 首頁列表解析失敗");
-        return new JSONObject().put("list", items).toString();
-    }
-
-    private JSONArray cards(Document doc) throws Exception {
-        Map<String, JSONObject> items = new LinkedHashMap<>();
-        for (Element card : doc.select(".public-list-box")) {
-            Element link = card.selectFirst("a.public-list-exp[href]");
-            if (link == null) throw new IllegalStateException("Girigiri 影片卡片缺少連結");
-            if (link.attr("href").matches("/topicdetail-\\d+/?")) continue;
-            Matcher matcher = DETAIL.matcher(link.attr("href"));
-            if (!matcher.matches()) throw new IllegalStateException("Girigiri 影片連結格式已改變");
-            String id = matcher.group(1);
-            String name = link.attr("title");
-            Element picture = link.selectFirst("img[data-src]");
-            if (name.isEmpty() || picture == null || picture.attr("data-src").isEmpty())
-                throw new IllegalStateException("Girigiri 影片卡片資料不完整");
-            items.put(id, new JSONObject().put("vod_id", id).put("vod_name", name)
-                    .put("vod_pic", picture.absUrl("data-src")).put("vod_remarks", card.select(".public-list-prb").text()));
-        }
-        JSONArray result = new JSONArray();
-        for (JSONObject item : items.values()) result.put(item);
-        return result;
+        return listing("2", 1, new JSONObject()).toString();
     }
 
     @Override
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) throws Exception {
-        if (!tid.matches("\\d+")) throw new IllegalArgumentException("Girigiri 分類 ID 無效");
-        int page = pageNumber(pg);
-        String[] parts = new String[12];
-        Arrays.fill(parts, "");
-        parts[0] = tid;
-        parts[8] = String.valueOf(page);
-        String[] keys = {"area", "by", "class", "lang", "state", "year"};
-        int[] indexes = {1, 2, 3, 4, 9, 11};
-        for (int i = 0; i < keys.length; i++) parts[indexes[i]] = encode(extend == null ? "" : extend.getOrDefault(keys[i], ""));
-        String path = "/show/" + String.join("-", parts) + "/";
-        if (extend != null && !extend.getOrDefault("version", "").isEmpty()) path += "version/" + encode(extend.get("version")) + "/";
-        RequestScope scope = scope();
-        Document doc = document(path, scope);
-        JSONObject result = categoryResult(doc, page);
-        rememberFilters(tid, filters(doc), scope);
-        return result.toString();
-    }
-
-    private JSONObject categoryResult(Document doc, int page) throws Exception {
-        JSONArray items = cards(doc);
-        if (items.length() == 0) {
-            if (doc.select(".null img[alt=空列表]").isEmpty()) throw new IllegalStateException("Girigiri 分類列表解析失敗");
-            return new JSONObject().put("list", items).put("page", page).put("pagecount", 0).put("limit", PAGE_SIZE).put("total", 0);
+        JSONObject params = new JSONObject();
+        if (extend != null) for (String key : List.of("year", "area", "class", "version", "state", "lang", "orderby")) {
+            String value = extend.get(key);
+            if (value != null && !value.trim().isEmpty()) params.put(key.equals("orderby") ? key : "vod_" + key, value.trim());
         }
-        Matcher paging = PAGES.matcher(doc.select(".page-tip").text());
-        if (!paging.find()) throw new IllegalStateException("Girigiri 分頁資料解析失敗");
-        int total = Integer.parseInt(paging.group(1));
-        int current = Integer.parseInt(paging.group(2));
-        int count = Integer.parseInt(paging.group(3));
-        if (current != page || count < current || total < items.length()) throw new IllegalStateException("Girigiri 分頁資料不一致");
-        return new JSONObject().put("list", items).put("page", current).put("pagecount", count).put("limit", PAGE_SIZE).put("total", total);
+        return listing(tid, positive(pg), params).toString();
     }
 
     @Override
@@ -396,136 +71,155 @@ public class Girigiri extends Spider {
 
     @Override
     public String searchContent(String key, boolean quick, String pg) throws Exception {
-        int page = pageNumber(pg);
-        String query = key.trim();
-        if (query.isEmpty()) throw new IllegalArgumentException("Girigiri 搜尋詞不能為空");
-        // suggest ignores page/pg: slice the complete finite response locally.
-        RequestScope scope = scope();
-        SearchResult cached;
-        synchronized (calls) {
-            checkScope(scope);
-            cached = cachedSearch;
-        }
-        JSONObject data;
-        if (cached != null && cached.key.equals(query) && cached.expires > System.nanoTime()) {
-            data = new JSONObject(cached.json);
-        } else {
-            data = suggestions(query, 100, scope);
-            int total = data.getInt("total");
-            if (total > data.getJSONArray("list").length()) data = suggestions(query, total, scope);
-            if (data.getJSONArray("list").length() != data.getInt("total"))
-                throw new IllegalStateException("Girigiri 搜尋 API 未提供完整結果");
-            synchronized (calls) {
-                checkScope(scope);
-                cachedSearch = new SearchResult(query, data.toString());
-            }
-        }
-        JSONArray records = data.getJSONArray("list");
-        JSONArray items = new JSONArray();
-        long start = (long) (page - 1) * PAGE_SIZE;
-        long end = Math.min(records.length(), start + PAGE_SIZE);
-        for (long index = start; index < end; index++) {
-            JSONObject item = records.getJSONObject((int) index);
-            String id = String.valueOf(item.get("id"));
-            String name = item.getString("name");
-            String pic = item.getString("pic");
-            if (!id.matches("\\d+") || name.isEmpty() || pic.isEmpty()) throw new IllegalStateException("Girigiri 搜尋資料不完整");
-            items.put(new JSONObject().put("vod_id", id).put("vod_name", name)
-                    .put("vod_pic", URI.create(host + "/").resolve(pic).toString()).put("vod_remarks", ""));
-        }
-        return new JSONObject().put("list", items).put("page", page).put("pagecount", Math.max(1, (records.length() + PAGE_SIZE - 1) / PAGE_SIZE))
-                .put("limit", PAGE_SIZE).put("total", records.length()).toString();
+        if (key == null || key.trim().isEmpty()) throw new IllegalArgumentException("Girigiri 搜索词不能为空");
+        return listing("all", positive(pg), new JSONObject().put("vod_name", key.trim())).toString();
     }
 
-    private JSONObject suggestions(String key, int limit, RequestScope scope) throws Exception {
-        JSONObject data = new JSONObject(get("/index.php/ajax/suggest?mid=1&wd=" + encode(key) + "&limit=" + limit, scope));
-        if (data.optInt("code", 0) != 1 || data.optJSONArray("list") == null || !data.has("total") || data.getInt("total") < 0)
-            throw new IllegalStateException("Girigiri 搜尋 API 回應無效");
-        return data;
+    private JSONObject listing(String tid, int page, JSONObject params) throws Exception {
+        if (!tid.equals("all")) params.put("type_id", positive(tid));
+        params.put("offset", (long) (page - 1) * PAGE_SIZE).put("limit", PAGE_SIZE).put("user_id", "");
+        JSONObject data = request("Vod/get_list", params);
+        JSONArray rows = data.getJSONArray("rows");
+        long total = data.getLong("total");
+        int limit = data.getInt("limit");
+        if (total < 0 || limit <= 0 || data.getLong("offset") != (long) (page - 1) * PAGE_SIZE)
+            throw new IOException("Girigiri 分页数据无效");
+        JSONArray videos = new JSONArray();
+        for (int i = 0; i < rows.length(); i++) videos.put(video(rows.getJSONObject(i)));
+        return new JSONObject().put("list", videos).put("page", page).put("pagecount", Math.max(1, (total + limit - 1) / limit))
+                .put("limit", limit).put("total", total);
+    }
+
+    private JSONArray filters() throws Exception {
+        JSONObject tags = request("Vod/getAllTagOption", new JSONObject());
+        JSONArray result = new JSONArray();
+        JSONArray years = request("Vod/get_year", new JSONObject().put("type_id_1", 0)).getJSONArray("rows");
+        JSONArray reversed = new JSONArray();
+        for (int i = years.length() - 1; i >= 0; i--) reversed.put(years.get(i));
+        result.put(filter("year", "年份", reversed));
+        result.put(filter("area", "季度", request("Vod/get_area", new JSONObject().put("type_id_1", 0)).getJSONArray("rows")));
+        result.put(filter("class", "类型", tags.getJSONArray("vod_class")));
+        result.put(filter("lang", "语言", tags.getJSONArray("vod_lang")));
+        result.put(filter("version", "版本", tags.getJSONArray("vod_version")));
+        result.put(filter("state", "原作", tags.getJSONArray("vod_state")));
+        return result;
+    }
+
+    private static JSONObject filter(String key, String name, JSONArray values) throws Exception {
+        JSONArray list = new JSONArray().put(new JSONObject().put("n", "全部").put("v", ""));
+        for (int i = 0; i < values.length(); i++) list.put(new JSONObject().put("n", values.getString(i)).put("v", values.getString(i)));
+        return new JSONObject().put("key", key).put("name", name).put("value", list);
     }
 
     @Override
     public String detailContent(List<String> ids) throws Exception {
-        String id = ids.get(0);
-        if (!id.matches("\\d+")) throw new IllegalArgumentException("Girigiri 影片 ID 無效");
-        Document doc = document("/GV" + id + "/");
-        Element title = doc.selectFirst(".slide-info-title");
-        Element picture = doc.selectFirst(".detail-pic img[data-src]");
-        if (title == null || title.text().isEmpty() || picture == null) throw new IllegalStateException("Girigiri 詳情解析失敗");
-        JSONObject item = new JSONObject().put("vod_id", id).put("vod_name", title.text()).put("vod_pic", picture.absUrl("data-src"))
-                .put("vod_remarks", doc.select(".slide-info-remarks.cor5").text()).put("vod_content", doc.select("#height_limit").text());
-        for (Element link : doc.select(".detail-info .slide-info-remarks a"))
-            if (link.text().matches("\\d{4}")) item.put("vod_year", link.text());
-        for (Element row : doc.select(".slide-info.partition")) {
-            String label = row.select("strong").text();
-            String value = String.join(" / ", row.select("a").eachText());
-            if (label.contains("导演")) item.put("vod_director", value);
-            else if (label.contains("演员")) item.put("vod_actor", value);
-            else if (label.contains("类型")) item.put("type_name", value);
-        }
-        Elements tabs = doc.select(".anthology-tab a");
-        Elements lines = doc.select(".anthology-list-box");
-        if (tabs.isEmpty() || tabs.size() != lines.size()) throw new IllegalStateException("Girigiri 播放線路解析失敗");
-        List<String> flags = new ArrayList<>();
-        List<String> urls = new ArrayList<>();
-        for (int i = 0; i < tabs.size(); i++) {
-            Element tab = tabs.get(i).clone();
-            tab.select(".badge, i").remove();
-            String name = clean(tab.text());
-            List<String> episodes = new ArrayList<>();
-            for (Element episode : lines.get(i).select(".anthology-list-play a[href]")) {
-                String path = episode.attr("href");
-                String label = clean(episode.text());
-                if (!PLAY.matcher(path).matches() || label.isEmpty()) throw new IllegalStateException("Girigiri 集數資料無效");
-                episodes.add(label + "$" + path);
+        JSONArray result = new JSONArray();
+        for (String rawId : ids) {
+            String id = String.valueOf(positive(rawId));
+            JSONObject data = detail(id);
+            JSONObject item = video(data);
+            String[] flags = data.getString("vod_play_from").split("\\$\\$\\$", -1);
+            String[] groups = data.getString("vod_play_url").split("\\$\\$\\$", -1);
+            if (flags.length != groups.length) throw new IOException("Girigiri 播放线路不匹配");
+            List<String> names = new ArrayList<>(), playlists = new ArrayList<>();
+            for (int line = 0; line < flags.length; line++) {
+                String[] episodes = groups[line].split("#");
+                List<String> values = new ArrayList<>();
+                for (int index = 0; index < episodes.length; index++) {
+                    String[] episode = episode(episodes[index]);
+                    values.add(clean(episode[0]) + "$" + id + "~" + line + "~" + index);
+                }
+                if (!values.isEmpty()) {
+                    names.add(clean(flags[line]));
+                    playlists.add(String.join("#", values));
+                }
             }
-            if (name.isEmpty() || episodes.isEmpty()) throw new IllegalStateException("Girigiri 播放線路沒有可用集數");
-            flags.add(name);
-            urls.add(String.join("#", episodes));
+            if (playlists.isEmpty()) throw new IOException("Girigiri 没有可播放剧集");
+            item.put("vod_play_from", String.join("$$$", names)).put("vod_play_url", String.join("$$$", playlists));
+            result.put(item);
         }
-        item.put("vod_play_from", String.join("$$$", flags)).put("vod_play_url", String.join("$$$", urls));
-        return new JSONObject().put("list", new JSONArray().put(item)).toString();
+        return new JSONObject().put("list", result).toString();
+    }
+
+    private JSONObject detail(String id) throws Exception {
+        return request("Vod/get_detail", new JSONObject().put("vod_id", positive(id)).put("user_id", ""));
     }
 
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) throws Exception {
-        if (!PLAY.matcher(id).matches()) throw new IllegalArgumentException("Girigiri 播放 ID 無效");
-        Document doc = document(id);
-        JSONObject player = null;
-        Pattern assignment = Pattern.compile("\\bvar\\s+player_\\w+\\s*=\\s*");
-        for (Element script : doc.select("script")) {
-            String source = script.data();
-            Matcher match = assignment.matcher(source);
-            if (!match.find()) continue;
-            Object value = new JSONTokener(source.substring(match.end())).nextValue();
-            if (value instanceof JSONObject) player = (JSONObject) value;
-            break;
-        }
-        if (player == null) throw new IllegalStateException("Girigiri 播放資料解析失敗");
-        String url = player.getString("url");
-        int encrypt = player.getInt("encrypt");
-        if (encrypt == 2) url = new String(Base64.decode(url, Base64.DEFAULT), StandardCharsets.UTF_8);
-        if (encrypt == 1 || encrypt == 2) url = URLDecoder.decode(url, "UTF-8");
-        else if (encrypt != 0) throw new IllegalStateException("Girigiri 播放加密格式不受支援");
-        URI uri = new URI(url);
-        if (!("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) || uri.getHost() == null)
-            throw new IllegalStateException("Girigiri 未提供有效媒體網址");
-        String path = uri.getPath().toLowerCase(java.util.Locale.ROOT);
-        if (!path.endsWith(".m3u8") && !path.endsWith(".mp4")) throw new IllegalStateException("Girigiri 媒體格式需要新的解析方式");
-        return new JSONObject().put("parse", 0).put("jx", 0).put("url", url).put("header", headers()).toString();
+        Matcher legacy = LEGACY_PLAY.matcher(id);
+        String[] parts = legacy.matches() ? new String[]{legacy.group(1), String.valueOf(positive(legacy.group(2)) - 1),
+                String.valueOf(positive(legacy.group(3)) - 1)} : id.split("~", -1);
+        if (parts.length != 3) throw new IllegalArgumentException("Girigiri 播放编号无效");
+        int line = Integer.parseInt(parts[1]), index = Integer.parseInt(parts[2]);
+        JSONObject data = detail(parts[0]);
+        String[] flags = data.getString("vod_play_from").split("\\$\\$\\$", -1);
+        String[] groups = data.getString("vod_play_url").split("\\$\\$\\$", -1);
+        if (line < 0 || line >= groups.length || groups.length != flags.length) throw new IOException("Girigiri 播放线路已变化");
+        if (!legacy.matches() && !clean(flags[line]).equals(flag)) throw new IOException("Girigiri 播放线路已变化，请重新打开详情");
+        String[] episodes = groups[line].split("#");
+        if (index < 0 || index >= episodes.length) throw new IOException("Girigiri 剧集已变化");
+        HttpUrl url = HttpUrl.parse(episode(episodes[index])[1]);
+        if (url == null || !url.username().isEmpty() || !url.password().isEmpty()) throw new IOException("Girigiri 媒体地址无效");
+        boolean hls = url.encodedPath().endsWith(".m3u8");
+        JSONObject result = new JSONObject().put("url", url.toString()).put("jx", 0)
+                .put("parse", hls || url.encodedPath().endsWith(".mp4") ? 0 : 1).put("header", headers());
+        if (hls) result.put("format", "application/x-mpegURL");
+        return result.toString();
     }
 
-    private int pageNumber(String value) {
-        int number = Integer.parseInt(value);
-        if (number < 1) throw new IllegalArgumentException("頁碼必須大於零");
-        return number;
+    private JSONObject request(String path, JSONObject params) throws Exception {
+        if (destroyed || Thread.currentThread().isInterrupted()) throw new IOException("Girigiri 请求已取消");
+        JSONObject options = new JSONObject().put("params", params).put("headers", headers().put("Accept", "application/json"))
+                .put("timeout", 15000).put("callTimeout", 20000);
+        JSONObject response = new JSONObject(net.req(apiBase + "/" + path, options.toString()));
+        if (response.has("error") && !response.isNull("error") && !response.optString("error").isEmpty()) throw new IOException("Girigiri 网络请求失败");
+        if (response.getInt("code") != 200) throw new IOException("Girigiri HTTP " + response.getInt("code"));
+        JSONObject payload = new JSONObject(response.getString("content"));
+        if (payload.optInt("code") != 1 && payload.optInt("code") != 200) throw new IOException("Girigiri: " + payload.optString("msg", "接口失败"));
+        if (destroyed || Thread.currentThread().isInterrupted()) throw new IOException("Girigiri 请求已取消");
+        return payload.getJSONObject("info");
     }
 
-    private String encode(String value) throws Exception {
-        return URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("-", "%2D");
+    private JSONObject headers() throws Exception {
+        return new JSONObject().put("User-Agent", UA).put("Referer", host + "/").put("Origin", host);
     }
 
-    private String clean(String value) {
-        return value.replace('$', '＄').replace('#', '＃').trim();
+    private static JSONObject video(JSONObject data) throws Exception {
+        String id = String.valueOf(positive(String.valueOf(data.get("vod_id"))));
+        String name = Jsoup.parse(data.getString("vod_name")).text();
+        if (name.isEmpty()) throw new IOException("Girigiri 影片缺少名称");
+        return new JSONObject().put("vod_id", id).put("vod_name", name).put("vod_pic", data.optString("vod_pic"))
+                .put("vod_remarks", data.optString("vod_remarks")).put("vod_year", data.optString("vod_year"))
+                .put("vod_actor", data.optString("vod_actor")).put("vod_director", data.optString("vod_director"))
+                .put("vod_area", data.optString("vod_area")).put("type_name", data.optString("vod_class"))
+                .put("vod_content", Jsoup.parse(data.optString("vod_content", data.optString("vod_blurb"))).text());
+    }
+
+    private static String[] episode(String value) throws IOException {
+        String[] parts = value.split("\\$", 2);
+        if (parts.length != 2 || parts[0].trim().isEmpty() || parts[1].trim().isEmpty()) throw new IOException("Girigiri 剧集数据无效");
+        return new String[]{parts[0].trim(), parts[1].trim()};
+    }
+
+    private static int positive(String value) {
+        if (!value.matches("[1-9][0-9]{0,8}")) throw new IllegalArgumentException("Girigiri 编号或页码无效");
+        return Integer.parseInt(value);
+    }
+
+    private static String base(String value) {
+        HttpUrl url = HttpUrl.parse(value.trim());
+        if (url == null || !url.username().isEmpty() || !url.password().isEmpty() || url.query() != null || url.fragment() != null)
+            throw new IllegalArgumentException("Girigiri 需要 HTTP(S) 基础地址");
+        return url.toString().replaceAll("/+$", "");
+    }
+
+    private static String clean(String text) {
+        return text.replace('$', '＄').replace('#', '＃');
+    }
+
+    @Override
+    public void destroy() {
+        destroyed = true;
     }
 }

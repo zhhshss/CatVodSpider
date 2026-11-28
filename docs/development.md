@@ -133,3 +133,9 @@ Java／Python 的 `getActivity()` 即時取得目前 Activity，可能為 null�
 Java 的執行中提示用 `Init.toast("訊息")`；Python 可用 `jclass("com.github.catvod.Init").toast("訊息")`，需先 `from java import jclass`。App 自動切主執行緒。QuickJS 使用 action JSON，沒有 Java 反射。
 
 Java 分享檔案使用 AndroidX FileProvider，authority 為 `context.getPackageName() + ".provider"`，Intent 加 `FLAG_GRANT_READ_URI_PERMISSION`；可分享目錄由 TV 的 file_paths.xml 決定。新增 Android 呼叫需在 TV 的混淆版驗證。
+
+## Girigiri 与 Sorani 配置
+
+Girigiri 默认站点为 `https://ani.girigirilove.com`，分类、筛选、搜索与详情使用当前网页公开的 `https://m3u8.girigirilove.com/api.php`。`ext.host` 控制网页来源，`ext.apiBase` 可指定对应公开 API。播放时重新读取当前剧集地址；兼容旧 `/playGV...` 历史编号。
+
+Sorani 默认直连 `https://www.sorani.net` 与官方 `https://api.sorani.cc/sorani-cms`。只有自定义镜像站才使用 `__upstream__` 映射。受登录限制的剧集须使用自己账号的有效访问令牌，配置在私有 `ext.accessToken`；只作为 API 的 Bearer 标头发送，不传给图片或媒体域名、不写日志。未登录时明确返回登录提示，分类和搜索不要求填写令牌。不要将访问令牌提交到公开配置或源码。

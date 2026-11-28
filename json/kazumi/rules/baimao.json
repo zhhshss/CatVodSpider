@@ -8,11 +8,11 @@
   "useNativePlayer": true,
   "userAgent": "",
   "adBlocker": true,
-  "baseURL": "https://www.baimaodm.com/",
-  "searchURL": "https://www.baimaodm.com/s_all?ex=1&kw=@keyword",
+  "baseURL": "https://www.bmddm.com/",
+  "searchURL": "https://www.bmddm.com/s_all?ex=1&kw=@keyword",
   "searchList": "//div[4]/div[2]/div[1]/ul/li",
   "searchName": "//h2/a",
   "searchResult": "//h2/a",
-  "chapterRoads": "//div[2]/div[2]/div[8]/div/div/ul",
-  "chapterResult": "//li/a"
+  "chapterRoads": "//div[@id='main0']/div[contains(concat(' ',normalize-space(@class),' '),' movurl ')]/ul",
+  "chapterResult": "//li/a[starts-with(@href,'/play/')]"
 }
