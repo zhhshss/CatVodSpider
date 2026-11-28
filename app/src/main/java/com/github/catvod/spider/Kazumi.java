@@ -62,6 +62,9 @@ public class Kazumi extends Spider {
     private volatile String proxy = "";
     private volatile String proxyMode = "fallback";
     private volatile boolean mediaProxy = true;
+    private volatile int mediaThreads = 1;
+    private final Set<KazumiRangeStream> rangeStreams = new HashSet<>();
+    private int openingRanges;
     private long generation;
     private boolean destroyed;
 
@@ -81,6 +84,8 @@ public class Kazumi extends Spider {
         } else proxy = "";
         proxyMode = options.optString("proxyMode", "fallback");
         mediaProxy = options.optBoolean("mediaProxy", true);
+        mediaThreads = options.optInt("mediaThreads", 1);
+        if (mediaThreads < 1 || mediaThreads > 4) throw new IllegalArgumentException("Kazumi mediaThreads must be 1..4");
         if (!List.of("off", "fallback", "always").contains(proxyMode)) throw new IllegalArgumentException("Invalid Kazumi proxyMode");
         Object value = options.opt("rule");
         if (value instanceof JSONObject) rule = new KazumiRule((JSONObject) value);
@@ -168,6 +173,7 @@ public class Kazumi extends Spider {
         Fetch page = fetch(new KazumiRule.RequestSpec("GET", pageUrl, new JSONObject(), "none", null), scope);
         String direct = staticMedia(page.body, page.url);
         if (!direct.isEmpty()) return player(direct, page.url, false);
+        if (HttpUrl.get(rule.base).host().equals("www.mgnacg.com")) return mgnacgPlayer(page, scope);
         String framed = framePlayer(page, scope);
         if (!framed.isEmpty()) return framed;
         String embedded = embeddedPage(page.body, page.url);
@@ -259,11 +265,49 @@ public class Kazumi extends Spider {
         JSONObject headers = new JSONObject().put("User-Agent", ua()).put("Referer", referer);
         String cookie = cookies.header(HttpUrl.get(target));
         if (!cookie.isEmpty()) headers.put("Cookie", cookie);
-        String playback = !sniff && mediaProxy && !proxy.isEmpty() && !proxyMode.equals("off")
+        String playback = !sniff && (mediaThreads > 1 && HttpUrl.get(target).encodedPath().endsWith(".mp4")
+                || mediaProxy && !proxy.isEmpty() && !proxyMode.equals("off"))
                 ? localMedia(target, referer) : target;
         JSONObject result = new JSONObject().put("parse", sniff ? 1 : 0).put("jx", 0).put("url", playback).put("header", headers);
         if (!playback.equals(target) && HttpUrl.get(target).encodedPath().endsWith(".m3u8")) result.put("format", "application/x-mpegURL");
+        if (!playback.equals(target) && HttpUrl.get(target).encodedPath().endsWith(".mp4")) result.put("format", "video/mp4");
         return result.toString();
+    }
+
+    private String mgnacgPlayer(Fetch page, long scope) throws Exception {
+        Matcher assignment = PLAYER.matcher(page.body);
+        JSONObject data = null;
+        while (assignment.find()) {
+            Object value;
+            try { value = new JSONTokener(page.body.substring(assignment.end())).nextValue(); }
+            catch (Exception malformed) { continue; }
+            if (value instanceof JSONObject && ((JSONObject) value).has("from") && ((JSONObject) value).has("url")) {
+                data = (JSONObject) value; break;
+            }
+        }
+        if (data == null) return player(page.url, page.url, true);
+        String config = cached("mgnacg-player-config", scope);
+        if (config == null) {
+            String endpoint = HttpUrl.get(page.url).newBuilder().encodedPath("/static/js/playerconfig.js").query(null).build().toString();
+            config = fetch(new KazumiRule.RequestSpec("GET", endpoint, new JSONObject(), "none", null), scope).body;
+            remember("mgnacg-player-config", config, scope, 60_000);
+        }
+        Matcher match = Pattern.compile("MacPlayerConfig\\.player_list\\s*=\\s*").matcher(config);
+        if (!match.find()) return player(page.url, page.url, true);
+        JSONObject lines = (JSONObject) new JSONTokener(config.substring(match.end())).nextValue();
+        JSONObject line = lines.optJSONObject(data.getString("from"));
+        HttpUrl entry = line == null ? null : HttpUrl.parse(line.optString("parse"));
+        if (entry == null || !entry.isHttps() || !entry.host().equals("play.mknacg.top") || entry.port() != 8585
+                || !entry.encodedPath().matches("/cloudplay/(?:yp[23]\\.php|ccxl\\.php)?")
+                || !entry.username().isEmpty() || !entry.password().isEmpty()) return player(page.url, page.url, true);
+        String token = data.getString("url");
+        if (token.length() > 4096) throw new IOException("Mgnacg player token is too large");
+        String frame = entry.newBuilder().setEncodedQueryParameter("url", token).build().toString();
+        Fetch response = fetch(new KazumiRule.RequestSpec("GET", frame, new JSONObject().put("Referer", page.url), "none", null), scope);
+        try { return player(KazumiMgnacgPlayer.decode(response.body), "", false); }
+        catch (java.security.GeneralSecurityException | IllegalArgumentException | IOException | org.json.JSONException changedTemplate) {
+            return player(frame, page.url, true);
+        }
     }
 
     private String framePlayer(Fetch page, long scope) throws Exception {
@@ -396,6 +440,11 @@ public class Kazumi extends Spider {
             if (ifRange != null) headers.put("If-Range", ifRange);
         }
         KazumiRule.RequestSpec spec = new KazumiRule.RequestSpec("GET", target, headers, "none", null);
+        KazumiRangeStream ranged = rangeMedia(spec, range, ifRange, scope);
+        if (ranged != null) {
+            try { return new Object[]{ranged.response()}; }
+            catch (ReflectiveOperationException incompatibleHost) { ranged.close(); }
+        }
         OpenMedia media = openMedia(spec, scope, proxyMode.equals("always") && !proxy.isEmpty());
         Response response = media.response;
         String mime = response.header("Content-Type", "application/octet-stream");
@@ -457,18 +506,55 @@ public class Kazumi extends Spider {
         return result.toString();
     }
 
+    private KazumiRangeStream rangeMedia(KazumiRule.RequestSpec spec, String range, String ifRange, long scope) throws Exception {
+        if (mediaThreads <= 1 || !HttpUrl.get(spec.url).encodedPath().endsWith(".mp4")) return null;
+        synchronized (calls) {
+            check(scope);
+            if (rangeStreams.size() + openingRanges >= 2) return null;
+            openingRanges++;
+        }
+        KazumiRangeStream stream = null;
+        java.util.concurrent.atomic.AtomicReference<String> resolved = new java.util.concurrent.atomic.AtomicReference<>(spec.url);
+        boolean retained = false;
+        try {
+            stream = KazumiRangeStream.open(range, ifRange, mediaThreads, (start, end, validator, control) -> {
+                check(scope); control.check();
+                JSONObject headers = new JSONObject(spec.headers.toString()).put("Range", "bytes=" + start + "-" + end)
+                        .put("Accept-Encoding", "identity");
+                if (validator != null) headers.put("If-Range", validator);
+                OpenMedia part = openMedia(new KazumiRule.RequestSpec("GET", resolved.get(), headers, "none", null), scope,
+                        proxyMode.equals("always") && !proxy.isEmpty(), control);
+                // Subsequent ranges reuse the first response's resolved media URL and still validate its strong ETag.
+                if (!part.viaProxy && part.response.code() == 206)
+                    resolved.compareAndSet(spec.url, part.response.request().url().toString());
+                return new KazumiRangeStream.Part(part.response, part::close);
+            }, completed -> { synchronized (calls) { rangeStreams.remove(completed); } });
+            if (stream == null) return null;
+            synchronized (calls) { check(scope); rangeStreams.add(stream); }
+            retained = true;
+            return stream;
+        } finally {
+            synchronized (calls) { openingRanges--; }
+            if (!retained && stream != null) stream.close();
+        }
+    }
+
     private OpenMedia openMedia(KazumiRule.RequestSpec spec, long scope, boolean forcedProxy) throws Exception {
-        if (forcedProxy || proxy.isEmpty() || !proxyMode.equals("fallback")) return mediaAttempt(spec, scope, forcedProxy);
+        return openMedia(spec, scope, forcedProxy, null);
+    }
+
+    private OpenMedia openMedia(KazumiRule.RequestSpec spec, long scope, boolean forcedProxy, KazumiRangeStream.Control control) throws Exception {
+        if (forcedProxy || proxy.isEmpty() || !proxyMode.equals("fallback")) return mediaAttempt(spec, scope, forcedProxy, control);
         String origin = mediaOrigin(spec.url);
         boolean firstProxy = preferredMediaRoute(origin, scope);
         OpenMedia first;
         try {
-            first = mediaAttempt(spec, scope, firstProxy);
+            first = mediaAttempt(spec, scope, firstProxy, control);
         } catch (IOException error) {
             check(scope);
             if (error instanceof InterruptedIOException && !(error instanceof java.net.SocketTimeoutException)) throw error;
             if (firstProxy) forgetMediaRoute(origin);
-            OpenMedia second = mediaAttempt(spec, scope, !firstProxy);
+            OpenMedia second = mediaAttempt(spec, scope, !firstProxy, control);
             try {
                 if (!firstProxy && second.response.isSuccessful()) rememberMediaRoute(origin, scope);
                 return second;
@@ -480,24 +566,30 @@ public class Kazumi extends Spider {
         check(scope);
         if (canceled) throw new InterruptedIOException("Kazumi media request canceled");
         if (firstProxy) forgetMediaRoute(origin);
-        OpenMedia second = mediaAttempt(spec, scope, !firstProxy);
+        OpenMedia second = mediaAttempt(spec, scope, !firstProxy, control);
         try {
             if (!firstProxy && second.response.isSuccessful()) rememberMediaRoute(origin, scope);
             return second;
         } catch (Exception failure) { second.close(); throw failure; }
     }
 
-    private OpenMedia mediaAttempt(KazumiRule.RequestSpec spec, long scope, boolean viaProxy) throws Exception {
+    private OpenMedia mediaAttempt(KazumiRule.RequestSpec spec, long scope, boolean viaProxy, KazumiRangeStream.Control control) throws Exception {
         Request request = request(spec, viaProxy);
         // Streaming has no total-call timeout; preserve a normal read timeout for active playback.
-        OkHttpClient transport = http.newBuilder().connectTimeout(viaProxy ? 5 : 3, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS).build();
-        Call call = transport.newCall(request); synchronized (calls) { check(scope); calls.add(call); }
+        OkHttpClient.Builder builder = http.newBuilder().connectTimeout(viaProxy ? 5 : 3, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS);
+        // Range workers need separate connections when a CDN limits throughput per HTTP/2 connection.
+        if (control != null) builder.protocols(List.of(okhttp3.Protocol.HTTP_1_1));
+        OkHttpClient transport = builder.build();
+        Call call = transport.newCall(request);
+        if (control != null) { control.add(call); call.timeout().timeout(30, TimeUnit.SECONDS); }
         try {
+            synchronized (calls) { check(scope); calls.add(call); }
             Response response = call.execute();
-            return new OpenMedia(call, response, viaProxy);
+            return new OpenMedia(call, response, viaProxy, control);
         } catch (IOException error) {
             synchronized (calls) { calls.remove(call); }
+            if (control != null) control.remove(call);
             check(scope);
             if (call.isCanceled()) {
                 InterruptedIOException canceled = new InterruptedIOException("Kazumi media request canceled");
@@ -532,9 +624,11 @@ public class Kazumi extends Spider {
     private void forgetMediaRoute(String origin) { synchronized (calls) { mediaRoutes.remove(origin); } }
 
     private final class OpenMedia {
-        final Call call; final Response response; final boolean viaProxy;
-        OpenMedia(Call call, Response response, boolean viaProxy) { this.call = call; this.response = response; this.viaProxy = viaProxy; }
-        void close() { response.close(); synchronized (calls) { calls.remove(call); } }
+        final Call call; final Response response; final boolean viaProxy; final KazumiRangeStream.Control control;
+        OpenMedia(Call call, Response response, boolean viaProxy, KazumiRangeStream.Control control) {
+            this.call = call; this.response = response; this.viaProxy = viaProxy; this.control = control;
+        }
+        void close() { response.close(); synchronized (calls) { calls.remove(call); } if (control != null) control.remove(call); }
     }
 
     private static boolean media(String url) { return url != null && (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("//")) && MEDIA.matcher(url).find(); }
@@ -664,9 +758,13 @@ public class Kazumi extends Spider {
 
     @Override
     public void destroy() {
-        List<Call> pending;
-        synchronized (calls) { destroyed = true; generation++; cache.clear(); mediaRoutes.clear(); pending = new ArrayList<>(calls); calls.clear(); }
+        List<Call> pending; List<KazumiRangeStream> streams;
+        synchronized (calls) {
+            destroyed = true; generation++; cache.clear(); mediaRoutes.clear(); pending = new ArrayList<>(calls); calls.clear();
+            streams = new ArrayList<>(rangeStreams); rangeStreams.clear();
+        }
         for (Call call : pending) call.cancel();
+        for (KazumiRangeStream stream : streams) stream.close();
         cookies.clear(); rule = null; playerRule = null;
     }
 
