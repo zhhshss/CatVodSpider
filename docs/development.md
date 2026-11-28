@@ -139,3 +139,9 @@ Java 分享檔案使用 AndroidX FileProvider，authority 為 `context.getPackag
 Girigiri 默认站点为 `https://ani.girigirilove.com`，分类、筛选、搜索与详情使用当前网页公开的 `https://m3u8.girigirilove.com/api.php`。`ext.host` 控制网页来源，`ext.apiBase` 可指定对应公开 API。播放时重新读取当前剧集地址；兼容旧 `/playGV...` 历史编号。
 
 Sorani 默认直连 `https://www.sorani.net` 与官方 `https://api.sorani.cc/sorani-cms`。只有自定义镜像站才使用 `__upstream__` 映射。受登录限制的剧集须使用自己账号的有效访问令牌，配置在私有 `ext.accessToken`；只作为 API 的 Bearer 标头发送，不传给图片或媒体域名、不写日志。未登录时明确返回登录提示，分类和搜索不要求填写令牌。不要将访问令牌提交到公开配置或源码。
+
+## Kazumi 播放兼容
+
+Android 10 使用字符串编码名调用 URLEncoder，避免调用较新 Android 才提供的 Charset 重载。MacCMS 页面可识别公开内嵌播放器；moonci 使用私有配置中的 `ext.playerRule` 对接对应稀饭 Next 章节接口，按影片、剧集和线路取得临时播放地址。
+
+AGE 的公开五洲派播放器支持读取 Artplayer 的 `Vurl`；原站标注仅 App 播放的剧集仍返回限制提示。E站的官方 iframe 支持 `/index/listres/` 媒体入口，先确认正文为 `#EXTM3U` 再显式标记 HLS，避免 `.webp` 扩展名与错误响应类型影响识别。只解析这些站点实际使用的播放器，不执行网页脚本或解密登录受限内容。站点验证码、HTTP 拒绝和无资源条目仍按真实结果返回。

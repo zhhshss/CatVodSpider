@@ -168,6 +168,8 @@ public class Kazumi extends Spider {
         Fetch page = fetch(new KazumiRule.RequestSpec("GET", pageUrl, new JSONObject(), "none", null), scope);
         String direct = staticMedia(page.body, page.url);
         if (!direct.isEmpty()) return player(direct, page.url, false);
+        String framed = framePlayer(page, scope);
+        if (!framed.isEmpty()) return framed;
         String embedded = embeddedPage(page.body, page.url);
         if (!embedded.isEmpty() && playerRule != null && HttpUrl.get(embedded).host().equals("next.xifanacg.com"))
             return xfdmPlayer(playerRule, "", embedded, scope);
@@ -262,6 +264,38 @@ public class Kazumi extends Spider {
         JSONObject result = new JSONObject().put("parse", sniff ? 1 : 0).put("jx", 0).put("url", playback).put("header", headers);
         if (!playback.equals(target) && HttpUrl.get(target).encodedPath().endsWith(".m3u8")) result.put("format", "application/x-mpegURL");
         return result.toString();
+    }
+
+    private String framePlayer(Fetch page, long scope) throws Exception {
+        HttpUrl site = HttpUrl.get(rule.base);
+        boolean age = site.host().equals("www.agedm.io");
+        boolean ezdmw = site.host().equals("m.ezdmw.org");
+        if (!age && !ezdmw) return "";
+        for (Element iframe : Jsoup.parse(page.body, page.url).select("iframe[src]")) {
+            HttpUrl frame = HttpUrl.parse(iframe.absUrl("src"));
+            if (frame == null || !frame.isHttps() || !frame.username().isEmpty() || !frame.password().isEmpty()) continue;
+            if (age && !(frame.host().equals("jx.wuzhoupai.com") && frame.port() == 8443)) continue;
+            if (ezdmw && !(frame.host().equals("player.ezdmw.com") && frame.port() == 443 && iframe.id().equals("player_iframe"))) continue;
+            Fetch content = fetch(new KazumiRule.RequestSpec("GET", frame.toString(), new JSONObject().put("Referer", page.url), "none", null), scope);
+            String target = staticMedia(content.body, content.url);
+            if (!target.isEmpty()) return player(target, content.url, false);
+            if (age) {
+                // This public Artplayer template stores its clear media URL in Vurl.
+                Matcher variable = Pattern.compile("\\bvar\\s+Vurl\\s*=\\s*(['\"])(https?://[^'\"]+)\\1").matcher(content.body);
+                if (variable.find() && content.body.matches("(?s).*\\burl\\s*:\\s*Vurl\\b.*") && media(variable.group(2)))
+                    return player(KazumiRule.url(variable.group(2), content.url), content.url, false);
+            } else {
+                for (Element video : Jsoup.parse(content.body, content.url).select("video[src], source[src]")) {
+                    HttpUrl media = HttpUrl.parse(video.absUrl("src"));
+                    if (media == null || !media.isHttps() || !media.host().equals("player.ezdmw.com") || media.port() != 443
+                            || !media.username().isEmpty() || !media.password().isEmpty() || !media.encodedPath().startsWith("/index/listres/")) continue;
+                    Fetch manifest = fetch(new KazumiRule.RequestSpec("GET", media.toString(), new JSONObject().put("Referer", content.url), "none", null), scope);
+                    if (!manifest.body.trim().startsWith("#EXTM3U")) throw new IOException("ezdmw 媒体入口没有返回 HLS 清单");
+                    return new JSONObject(player(manifest.url, content.url, false)).put("format", "application/x-mpegURL").toString();
+                }
+            }
+        }
+        return "";
     }
 
     private String embeddedPage(String html, String base) throws Exception {
