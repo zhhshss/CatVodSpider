@@ -28,6 +28,10 @@ Java 最低支援 Android 7.0。在本專案根目錄執行：
 
 匯出到其他目錄可執行 `build.bat "D:\Output"`，也可傳入完整 JAR 路徑。
 
+## CDN 分發
+
+`jar/cdn/` 保存 JAR 的 `.txt` 同位元組副本，供限制 `.jar` 後綴的 CDN 使用。這些檔案仍是 JAR，配置的 `;md5;` 必須沿用原檔校驗值，並使用固定提交網址。來源與 SHA-256 見 [manifest.json](jar/cdn/manifest.json)。更新 JAR 時同步副本與 manifest，再驗證實際 CDN 下載內容。Wex 與 niuma 是第三方成品快照，未修改其程式碼。
+
 ## 使用 AI
 
 AI 指引見 [AGENTS.md](AGENTS.md) 與 [catvod-spider 技能](.agents/skills/catvod-spider/SKILL.md)。例如：

@@ -1,0 +1,26 @@
+{
+  "format": "byte-identical Android spider JAR aliases",
+  "artifacts": [
+    {
+      "file": "custom_spider.txt",
+      "original": "https://raw.githubusercontent.com/zhhshss/CatVodSpider/53ca701458d54f8092e4b3b6595cde57e96e5434/jar/custom_spider.jar",
+      "bytes": 174478,
+      "md5": "5a60ca9c5bd95d98ac26acea0982f368",
+      "sha256": "cbd0c123b9df13f56fb8b3d5d2a0ffea8860ecc04d4c839f30196903516feb96"
+    },
+    {
+      "file": "wex-20261127.txt",
+      "original": "http://oss4liview.moji.com/thd_file/2026/11/27/0213f017ffc1b0ffc289883771ca2c5a.jpg",
+      "bytes": 1049718,
+      "md5": "231915407140da7d4319728bf4266174",
+      "sha256": "1688386d2e21a75f3f086b3680df7cbd7e838714804f3182b8bfd64e9fbb4531"
+    },
+    {
+      "file": "niuma.txt",
+      "original": "https://nm.4688888.xyz/interface/niuma.jar",
+      "bytes": 814325,
+      "md5": "c5cde7ba0888938653838465ee67c9dc",
+      "sha256": "10c506d8c48ca1ba4ba56ef404ccc34aa3dd172811f43d292583451f69825ac7"
+    }
+  ]
+}
