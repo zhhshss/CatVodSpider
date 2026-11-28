@@ -30,7 +30,7 @@ final class KazumiRule {
         this.json = json;
         name = json.getString("name");
         int api = Integer.parseInt(json.optString("api", "1"));
-        if (api < 1 || api > 8) throw new IllegalArgumentException("Unsupported Kazumi API " + api);
+        if (api < 1 || api > 9) throw new IllegalArgumentException("Unsupported Kazumi API " + api);
         base = url(json.getString("baseURL"), "");
         userAgent = json.optString("userAgent").trim();
         referer = json.optString("referer").isEmpty() ? base : url(json.getString("referer"), base);
@@ -72,10 +72,16 @@ final class KazumiRule {
         ArrayList<Item> result = new ArrayList<>();
         if (api(true)) {
             JSONObject config = json.getJSONObject("searchApiConfig");
+            String sourceTemplate = config.optString("sourceTemplate").trim();
+            if (!sourceTemplate.isEmpty() && !sourceTemplate.contains("@source"))
+                throw new IllegalArgumentException("Kazumi sourceTemplate must reference @source");
             for (Object node : path(decode(raw), config.getString("listPath"))) {
                 String name = scalar(first(node, config.getString("namePath")));
                 String source = scalar(first(node, config.getString("sourcePath")));
-                if (!name.isEmpty() && !source.isEmpty()) result.add(new Item(name, source));
+                if (name.isEmpty() || source.isEmpty()) continue;
+                // API 9 permits a literal prefix such as /GV@source/.
+                if (!sourceTemplate.isEmpty()) source = url(sourceTemplate.replace("@source", encode(source)), base);
+                result.add(new Item(name, source));
             }
         } else {
             KazumiXPath html = new KazumiXPath(raw);

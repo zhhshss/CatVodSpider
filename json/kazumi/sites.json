@@ -40,11 +40,12 @@
       "filterable": 0,
       "ext": {
         "rule": {
-          "api": "1",
+          "api": "5",
           "type": "anime",
           "name": "AGE",
-          "version": "1.5",
+          "version": "1.6",
           "muliSources": true,
+          "adBlocker": true,
           "useWebview": true,
           "useNativePlayer": true,
           "userAgent": "",
@@ -132,10 +133,10 @@
       "filterable": 0,
       "ext": {
         "rule": {
-          "api": "8",
+          "api": "9",
           "type": "anime",
           "name": "dalvdm",
-          "version": "1.1",
+          "version": "1.2",
           "muliSources": true,
           "useWebview": true,
           "useNativePlayer": true,
@@ -144,25 +145,29 @@
           "adBlocker": true,
           "userAgent": "",
           "baseURL": "https://www.sbdl.cc/",
-          "searchURL": "https://www.sbdl.cc/index.php/vod/search.html?wd=@keyword",
-          "searchMode": "xpath",
+          "searchURL": "",
+          "searchMode": "api",
           "chapterMode": "xpath",
-          "searchList": "//div[contains(@class, 'myui-vodbox-content')]",
-          "searchName": "//div[@class='card-info']//div[@class='title']",
-          "searchResult": "//a[contains(@href, '/index.php/vod/detail/')]",
+          "searchApiConfig": {
+            "request": {
+              "method": "GET",
+              "url": "https://www.sbdl.cc/index.php/ajax/suggest",
+              "query": {
+                "mid": "1",
+                "wd": "@keyword"
+              }
+            },
+            "listPath": "$.list[*]",
+            "namePath": "$.name",
+            "sourcePath": "$.id",
+            "sourceTemplate": "https://www.sbdl.cc/index.php/vod/detail/id/@source.html"
+          },
+          "searchList": "",
+          "searchName": "",
+          "searchResult": "",
           "chapterRoads": "//div[starts-with(@id, 'playlist')][contains(@class, 'lists-box')]",
-          "chapterResult": "//a[contains(@href, '/index.php/vod/play/')]",
-          "referer": "",
-          "antiCrawlerConfig": {
-            "enabled": true,
-            "captchaType": 1,
-            "captchaImage": "//div[contains(@class, 'mac_msg_jump')]//img[contains(@class, 'mac_verify_img')]",
-            "captchaInput": "//div[contains(@class, 'mac_msg_jump')]//input[@name='verify']",
-            "captchaButton": "//div[contains(@class, 'mac_msg_jump')]//input[contains(@class, 'verify_submit')]",
-            "captchaDetectType": 1,
-            "captchaDetectValue": "//div[contains(@class, 'mac_msg_jump')]//input[@name='verify']",
-            "captchaScript": ""
-          }
+          "chapterResult": ".//a[contains(@href, '/index.php/vod/play/')]",
+          "referer": ""
         },
         "proxyMode": "fallback",
         "proxy": "https://proxy.ciallo0d000721.cc.cd/kazumi"
@@ -248,10 +253,10 @@
       "filterable": 0,
       "ext": {
         "rule": {
-          "api": "6",
+          "api": "9",
           "type": "anime",
           "name": "mgnacg",
-          "version": "1.0",
+          "version": "1.2",
           "muliSources": true,
           "useWebview": true,
           "useNativePlayer": true,
@@ -259,21 +264,29 @@
           "useLegacyParser": false,
           "adBlocker": false,
           "userAgent": "",
-          "baseURL": "https://www.mgnacg.com",
-          "searchURL": "https://www.mgnacg.com/search/-------------/?wd=@keyword",
-          "searchList": "//div[@class='public-list-box search-box flex rel']",
-          "searchName": "//div/div[1]/div",
-          "searchResult": "//div/div[2]/a[1]",
+          "baseURL": "https://www.mgnacg.com/media/",
+          "searchURL": "",
+          "searchMode": "api",
+          "chapterMode": "xpath",
+          "searchApiConfig": {
+            "request": {
+              "method": "GET",
+              "url": "https://www.mgnacg.com/index.php/ajax/suggest",
+              "query": {
+                "mid": "1",
+                "wd": "@keyword"
+              }
+            },
+            "listPath": "$.list[*]",
+            "namePath": "$.name",
+            "sourcePath": "$.id"
+          },
+          "searchList": "",
+          "searchName": "",
+          "searchResult": "",
           "chapterRoads": "//ul[@class='anthology-list-play size']",
-          "chapterResult": "//li/a",
-          "referer": "",
-          "antiCrawlerConfig": {
-            "enabled": true,
-            "captchaType": 1,
-            "captchaImage": "//img[@class='ds-verify-img']",
-            "captchaInput": "//div[3]/div[2]/div/div/input",
-            "captchaButton": "//div[3]/div[2]/p/input"
-          }
+          "chapterResult": ".//li/a",
+          "referer": ""
         },
         "proxyMode": "fallback",
         "proxy": "https://proxy.ciallo0d000721.cc.cd/kazumi"
@@ -289,10 +302,10 @@
       "filterable": 0,
       "ext": {
         "rule": {
-          "api": "8",
+          "api": "9",
           "type": "anime",
           "name": "moonci",
-          "version": "1.0",
+          "version": "1.1",
           "muliSources": true,
           "useWebview": true,
           "useNativePlayer": true,
@@ -301,15 +314,29 @@
           "adBlocker": false,
           "userAgent": "",
           "baseURL": "https://www.moonci.com/",
-          "searchURL": "https://www.moonci.com/search/-------------.html?wd=@keyword",
-          "searchList": "//ul[contains(@class, 'hl-one-list')]/li[contains(@class, 'hl-list-item')]",
-          "searchName": ".//div[contains(@class, 'hl-item-title')]/a",
-          "searchResult": ".//div[contains(@class, 'hl-item-title')]/a",
+          "searchMode": "api",
+          "chapterMode": "xpath",
+          "searchApiConfig": {
+            "request": {
+              "method": "GET",
+              "url": "https://www.moonci.com/index.php/ajax/suggest",
+              "query": {
+                "mid": "1",
+                "wd": "@keyword"
+              }
+            },
+            "listPath": "$.list[*]",
+            "namePath": "$.name",
+            "sourcePath": "$.id",
+            "sourceTemplate": "https://www.moonci.com/anime/@source.html"
+          },
+          "searchURL": "",
+          "searchList": "",
+          "searchName": "",
+          "searchResult": "",
           "chapterRoads": "//div[contains(@class, 'hl-play-source')]//ul[contains(@class, 'hl-plays-list')]",
           "chapterResult": ".//a[contains(@href, '/play/')]",
           "referer": "",
-          "searchMode": "xpath",
-          "chapterMode": "xpath",
           "antiCrawlerConfig": {
             "enabled": false,
             "captchaType": 1,
@@ -410,31 +437,36 @@
       "filterable": 0,
       "ext": {
         "rule": {
-          "api": "6",
+          "api": "9",
           "type": "anime",
           "name": "mutefun",
-          "version": "1.2",
+          "version": "1.6",
           "muliSources": true,
           "useWebview": true,
           "useNativePlayer": true,
           "usePost": false,
           "useLegacyParser": false,
-          "adBlocker": false,
+          "adBlocker": true,
           "userAgent": "",
-          "baseURL": "https://www.2kdm.com/",
-          "searchURL": "https://www.2kdm.com/vodsearch/-------------.html?wd=@keyword",
-          "searchList": "//div[1]/div[3]/div/div/div[3]/div//div",
-          "searchName": "//div[2]/div[1]/a/strong",
-          "searchResult": "//div[3]/a[2]",
-          "chapterRoads": "//div[1]/div[3]/div/div[3]//div",
-          "chapterResult": "//div/div/a",
+          "baseURL": "https://www.mutedm.com",
+          "searchURL": "https://www.mutedm.com/search?q=@keyword",
+          "searchList": "//section[contains(@class,'search-results-section')]//a[contains(@class,'video-card')]",
+          "searchName": "//span[contains(@class,'video-card-title')]",
+          "searchResult": ".",
+          "chapterRoads": "//div[contains(@class,'episode-panel')]//div[contains(@class,'episode-list')]",
+          "chapterResult": "//a",
           "referer": "",
+          "searchMode": "xpath",
+          "chapterMode": "xpath",
           "antiCrawlerConfig": {
             "enabled": true,
             "captchaType": 1,
-            "captchaImage": "//div[4]/div[1]/img",
-            "captchaInput": "//div[4]/div[1]/input",
-            "captchaButton": "//div[4]/div[2]/input"
+            "captchaImage": "//form[contains(@action,'/captcha/verify')]//img",
+            "captchaInput": "//input[@id='gate-answer']",
+            "captchaButton": "//form[contains(@action,'/captcha/verify')]//button[@type='submit']",
+            "captchaDetectType": 1,
+            "captchaDetectValue": "//form[contains(@action,'/captcha/verify')]",
+            "captchaScript": ""
           }
         },
         "proxyMode": "fallback",

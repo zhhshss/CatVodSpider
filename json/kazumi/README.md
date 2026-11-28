@@ -2,7 +2,7 @@
 
 `csp_Kazumi` 使用旧版 `Spider.client()` 和 Java Spider 方法，同一份 JAR 可供旧版及增加新 SDK 的 FongMi TV 使用。Girigiri、Sorani 使用各自的独立源。
 
-这里固定保存上游 `Predidit/KazumiRules@fce5e15a2e6b57500912d41b3f1c65bb3eb7d392` 的 16 个有效规则，保留 MIT 许可。上游另外 70 个规则已标记 deprecated，不默认启用。`manifest.json` 记录来源和复用关系；Giri/Sorani 使用现有源，aafun 与 moonci 同站，保留较新的 moonci。三星实测还确认 xfdmneo 的旧 HTML 入口跳转到官方门户，旧版域名也转向 Next，因此不默认启用该旧入口；保留其原始快照和独立的 xfdmnext API 规则。`sites.json` 最终提供 12 个新增独立源。
+这里固定保存上游 `Predidit/KazumiRules@64ea35976c383a3a760eb23d744fcada076317ee` 的既有 16 个规则，保留 MIT 许可。当前上游索引列出 18 个有效规则；本次保留原有启用范围，不自动加入新恢复的规则。`manifest.json` 记录来源和复用关系；Giri/Sorani 使用现有源，aafun 与 moonci 同站，保留较新的 moonci。三星实测还确认 xfdmneo 的旧 HTML 入口跳转到官方门户，旧版域名也转向 Next，因此不默认启用该旧入口；保留其原始快照和独立的 xfdmnext API 规则。`sites.json` 最终提供 12 个新增独立源。
 
 `sites.json` 是供合并的站点片段。发布时必须为这些条目指定包含 Kazumi 的共享 JAR；不要用它替换原配置的全局爬虫。
 
@@ -33,7 +33,7 @@
 ## 适配范围
 
 - XPath 列表、文本节点、相对上下文、多线路，以及 `self::` / `following-sibling::` / union。
-- API 8 的 GET/POST、JSON/form、规则标头、受限 JSONPath、嵌套和分隔字符串线路、响应变量及剧集页模板。
+- API 8 的 GET/POST、JSON/form、规则标头、受限 JSONPath、嵌套和分隔字符串线路、响应变量及剧集页模板；API 9 的 `searchApiConfig.sourceTemplate` 支持详情页地址拼接，包括 `/GV@source/` 紧邻前缀，变量按 URL 组件编码。空模板保留原始 ID。
 - 原站 Cookie 隔离、已有 WebView Cookie、可取消网络、短期有界缓存。
 - 直链、MacCMS player JSON、Artplayer/DPlayer 配置、video/source 和 iframe 直链参数静态解析；其余返回旧接口 `parse=1` 给 App 自带 WebView。
 - 已取得的媒体可经旧版已存在的本地代理接口播放。HLS 的主清单、子清单、分片、KEY/MAP/音轨 URI 都改写；分片按原 Range 流式读取，不整片载入内存。本地媒体链接由当前源会话签名，不能任意替换目标网址。直接连接失败时尝试同一个 CF 入口；媒体 CDN 必须加入该入口允许清单。只有原线路失败且 CF 成功时才记住该媒体 origin 60 秒，后续分片直接走 CF；CF 失败即清除记忆并尝试原线路一次。路由记忆最多 32 项，换源或销毁时清空。
@@ -52,7 +52,7 @@
 
 本地真实 HTTP 服务的 31 项路由记忆检查通过，包括首次回退、后续跳过原线、到期、CF 失败回原线、全失败不记忆、取消、always/off 和容量限制。另 12 项媒体检查通过：HLS KEY/MAP/音轨/分片 URI、完整清单、Range 206 字节和取消中的流。线上通用 CF 入口的 206/128 字节检查，以及 MXdm 真实 HLS 获取和本地 URI 改写也通过；这仍不等于 Android 已完成解码。
 
-当前 mgnacg、mutefun 需要验证码，dalvdm 在直连及 CF 出口仍返回 403。baimao 部分搜索标题明确没有播放资源。其余站点的 Android WebView/实际解码结果以设备测试记录为准；主机接口检查不能证明设备播放成功。
+10 月初快照的主机检查中，mgnacg、mutefun 需要验证码，dalvdm 在直连及 CF 出口仍返回 403。baimao 部分搜索标题明确没有播放资源。其余站点的 Android WebView/实际解码结果以设备测试记录为准；主机接口检查不能证明设备播放成功。
 
 ## Android 实测补充（2026-10-06）
 
@@ -77,3 +77,9 @@ URL 模板编码改用 Android 7+ 支持的字符串编码名重载，修复搜�
 当 MacCMS 的 `player_*.url` 指向另一个网页播放器时，保留该明确入口供 App 解析。moonci 的部分线路嵌套稀饭 Next；可在 `ext.playerRule` 放入本目录的 xfdmnext 规则，依据嵌入页面的影片、剧集和 source code 调用同一个公开播放 API。仅接受已配置的 Next 官方 API，不把章节凭据传给媒体域名。AGE 明确要求原站 App 的页面直接说明限制。
 
 本轮在实体 X20 / Android 10 的独立 sourceprobe 包通过实际 JAR、搜索、详情及 Exo 播放验证。验证码、403、账号权限和上游无资源需要分别处理，不能视为编码修复后一律可播放。完整逐源证据保存在 TV 仓库 `docs/testing/reports/2026-11-28-wex-x20/`。
+
+## 上游规则同步（2026-11-28）
+
+相较 10 月 3 日快照，上游截至 11 月 13 日新增 28 次提交。本次同步 AGE 1.6、dalvdm 1.2、mgnacg 1.2、mutefun 1.6、moonci 1.1 和 giriGiriLove 2.7；Girigiri 仍复用独立源。dalvdm、mgnacg、moonci 使用站点公开 suggest 接口，mutefun 使用新域名及新版页面结构。既有 baimao 域名／章节修复、moonci `playerRule` 以及 AGE／E站播放器适配保留。
+
+版本号更新只表示规则和协议兼容；HTTP 403、验证码和媒体可用性仍以 X20 当次实测为准。API 9 的地址模板另在仓库外使用真实 Java 解析器执行编码、裸 ID、缺失模板占位符、未知 API、非法网址和真实响应接详情等 13 项检查；不能以这些主机检查代替设备播放。

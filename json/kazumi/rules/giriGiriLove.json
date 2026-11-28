@@ -1,8 +1,8 @@
 {
-  "api": "6",
+  "api": "9",
   "type": "anime",
   "name": "giriGiriLove",
-  "version": "2.4",
+  "version": "2.7",
   "muliSources": true,
   "useWebview": true,
   "useNativePlayer": true,
@@ -11,18 +11,50 @@
   "adBlocker": false,
   "userAgent": "",
   "baseURL": "https://ani.girigirilove.com",
-  "searchURL": "https://ani.girigirilove.com/search/-------------/?wd=@keyword",
-  "searchList": "//div[@class='vod-detail style-detail cor4 search-list']",
-  "searchName": "//div/div[2]/a",
-  "searchResult": "//div/div[2]/a",
-  "chapterRoads": "//ul[@class='anthology-list-play size']",
-  "chapterResult": "//li/a",
-  "referer": "",
-  "antiCrawlerConfig": {
-    "enabled": true,
-    "captchaType": 1,
-    "captchaImage": "//img[@class='ds-verify-img']",
-    "captchaInput": "//input[@class='input box br cor5 ds-verify r6']",
-    "captchaButton": "//button[@class='button verify-submit top20']"
-  }
+  "searchMode": "api",
+  "chapterMode": "api",
+  "searchApiConfig": {
+    "request": {
+      "method": "GET",
+      "url": "https://m3u8.girigirilove.com/api.php/Vod/get_list",
+      "query": {
+        "vod_name": "@keyword",
+        "offset": "0",
+        "limit": "24"
+      }
+    },
+    "listPath": "$.info.rows[*]",
+    "namePath": "$.vod_name",
+    "sourcePath": "$.vod_id",
+    "sourceTemplate": ""
+  },
+  "chapterApiConfig": {
+    "request": {
+      "method": "GET",
+      "url": "https://m3u8.girigirilove.com/api.php/Vod/get_detail",
+      "query": {
+        "vod_id": "@source"
+      }
+    },
+    "format": "delimited",
+    "roadNamesPath": "$.info.vod_play_from",
+    "roadEpisodesPath": "$.info.vod_play_url",
+    "roadSeparator": "$$$",
+    "episodeSeparator": "#",
+    "fieldSeparator": "$",
+    "episodePage": {
+      "url": "https://pl.girigirilove.com/addons/aplyer/atom.php",
+      "query": {
+        "key": "0",
+        "url": "@episodeUrl"
+      }
+    }
+  },
+  "searchURL": "",
+  "searchList": "",
+  "searchName": "",
+  "searchResult": "",
+  "chapterRoads": "",
+  "chapterResult": "",
+  "referer": ""
 }

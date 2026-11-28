@@ -1,11 +1,11 @@
 {
   "schema": "tv.kazumi-rules.v1",
   "upstream": "https://github.com/Predidit/KazumiRules",
-  "commit": "fce5e15a2e6b57500912d41b3f1c65bb3eb7d392",
+  "commit": "64ea35976c383a3a760eb23d744fcada076317ee",
   "license": "MIT",
   "activeRuleCount": 16,
   "newSiteCount": 12,
-  "deprecatedRuleCount": 70,
+  "deprecatedRuleCount": 68,
   "rules": [
     {
       "name": "7sefun",
@@ -28,8 +28,8 @@
       "file": "rules/AGE.json",
       "enabled": true,
       "reuse": null,
-      "version": "1.5",
-      "api": "1"
+      "version": "1.6",
+      "api": "5"
     },
     {
       "name": "akianime",
@@ -52,8 +52,8 @@
       "file": "rules/dalvdm.json",
       "enabled": true,
       "reuse": null,
-      "version": "1.1",
-      "api": "8"
+      "version": "1.2",
+      "api": "9"
     },
     {
       "name": "DM84",
@@ -76,32 +76,32 @@
       "file": "rules/giriGiriLove.json",
       "enabled": false,
       "reuse": "Girigiri",
-      "version": "2.4",
-      "api": "6"
+      "version": "2.7",
+      "api": "9"
     },
     {
       "name": "mgnacg",
       "file": "rules/mgnacg.json",
       "enabled": true,
       "reuse": null,
-      "version": "1.0",
-      "api": "6"
+      "version": "1.2",
+      "api": "9"
     },
     {
       "name": "moonci",
       "file": "rules/moonci.json",
       "enabled": true,
       "reuse": null,
-      "version": "1.0",
-      "api": "8"
+      "version": "1.1",
+      "api": "9"
     },
     {
       "name": "mutefun",
       "file": "rules/mutefun.json",
       "enabled": true,
       "reuse": null,
-      "version": "1.2",
-      "api": "6"
+      "version": "1.6",
+      "api": "9"
     },
     {
       "name": "MXdm",
@@ -136,5 +136,15 @@
       "version": "1.1",
       "api": "8"
     }
-  ]
+  ],
+  "selection": "Preserve the existing 16 imported rules and 12 enabled Kazumi sources.",
+  "localOverrides": {
+    "baimao": [
+      "baseURL",
+      "searchURL",
+      "chapterRoads",
+      "chapterResult"
+    ]
+  },
+  "upstreamActiveRuleCount": 18
 }
